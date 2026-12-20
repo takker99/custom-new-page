@@ -1,19 +1,21 @@
 // ported from https://scrapbox.io/takker/custom-new-page-3
 import {
   connect,
+  delay,
   disconnect,
   encodeTitleURI,
+  isErr,
   openInTheSameTab,
   patch,
   type Scrapbox,
   type ScrapboxSocket,
   takeInternalLines,
+  unwrapErr,
+  unwrapOk,
   useStatusBar,
 } from "./deps/scrapbox.ts";
 import { getSelection } from "./selection.ts";
 import { defaultHook, NewPageHook, OpenMode, Updater } from "./hook.ts";
-import { delay } from "jsr:@std/async@1/delay";
-import { isErr, unwrapErr, unwrapOk } from "npm:option-t@50/plain_result";
 declare const scrapbox: Scrapbox;
 export type {
   NewPageHook,
@@ -116,7 +118,11 @@ export const makeNewPage = (
                 ...(page.lines as string[]),
               ]
               : page.lines;
-            await patch(page.project, page.title, updater, { socket });
+            const res = await patch(page.project, page.title, updater, {
+              socket,
+            });
+            // 1つでも切り出し先の保存に失敗したら、元ページは書き換えない
+            if (isErr(res)) throw unwrapErr(res);
 
             render(
               { type: "spinner" },
@@ -141,15 +147,20 @@ export const makeNewPage = (
       // 書き込みに成功したらもとのテキストを消す
       const text = result.text;
       if (selectedText === text) return;
-      await patch(scrapbox.Project.name, scrapbox.Page.title, (lines) => {
-        const lines_ = lines.map((line) => line.text);
-        return [
-          ...lines_.slice(0, start.line),
-          ...`${lines_[start.line].slice(0, start.char)}${text}${
-            // end.charが行末+1まであった場合は、end.lineの直後の改行まで取り除かれる
-            lines_.slice(end.line).join("\n").slice(end.char)}`.split("\n"),
-        ];
-      });
+      const res = await patch(
+        scrapbox.Project.name,
+        scrapbox.Page.title,
+        (lines) => {
+          const lines_ = lines.map((line) => line.text);
+          return [
+            ...lines_.slice(0, start.line),
+            ...`${lines_[start.line].slice(0, start.char)}${text}${
+              // end.charが行末+1まであった場合は、end.lineの直後の改行まで取り除かれる
+              lines_.slice(end.line).join("\n").slice(end.char)}`.split("\n"),
+          ];
+        },
+      );
+      if (isErr(res)) throw unwrapErr(res);
 
       render(
         { type: "check-circle" },
